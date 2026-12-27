@@ -1,0 +1,417 @@
+class AppGate extends StatefulWidget {
+  const AppGate({super.key});
+
+  @override
+  State<AppGate> createState() => _AppGateState();
+}
+
+class _AppGateState extends State<AppGate> {
+  bool loading = true;
+  bool isLoggedIn = false;
+  bool hasAccount = false;
+  String userName = 'Pengguna PapanRasa';
+
+  @override
+  void initState() {
+    super.initState();
+    _startApp();
+  }
+
+  Future<void> _startApp() async {
+    final prefs = await SharedPreferences.getInstance();
+
+    await Future.delayed(const Duration(seconds: 5));
+
+    if (!mounted) return;
+
+    final accountName = prefs.getString('accountUsername');
+    final accountBirthDate = prefs.getString('accountBirthDate');
+    final accountExists = accountName != null && accountBirthDate != null;
+
+    setState(() {
+      hasAccount = accountExists;
+      isLoggedIn = accountExists && (prefs.getBool('isLoggedIn') ?? false);
+      userName =
+          accountName ?? prefs.getString('userName') ?? 'Pengguna PapanRasa';
+      loading = false;
+    });
+  }
+
+  Future<void> _completeLogin(String name) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('isLoggedIn', true);
+    await prefs.setString('userName', name);
+
+    if (!mounted) return;
+
+    setState(() {
+      userName = name;
+      hasAccount = true;
+      isLoggedIn = true;
+    });
+  }
+
+  Future<void> _logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('isLoggedIn', false);
+
+    if (!mounted) return;
+
+    setState(() {
+      isLoggedIn = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const SplashPage();
+
+    if (!isLoggedIn) {
+      return LoginPage(
+        firstRegistration: !hasAccount,
+        onAuthenticated: _completeLogin,
+      );
+    }
+
+    return HomePage(userName: userName, onLogout: _logout);
+  }
+}
+
+class LoginPage extends StatefulWidget {
+  final bool firstRegistration;
+  final Future<void> Function(String) onAuthenticated;
+
+  const LoginPage({
+    super.key,
+    required this.firstRegistration,
+    required this.onAuthenticated,
+  });
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final TextEditingController usernameController = TextEditingController();
+
+  DateTime? selectedBirthDate;
+  bool isRegister = false;
+  bool isProcessing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    isRegister = widget.firstRegistration;
+  }
+
+  @override
+  void dispose() {
+    usernameController.dispose();
+    super.dispose();
+  }
+
+  String _formatDate(DateTime date) {
+    final day = date.day.toString().padLeft(2, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    return '$day/$month/${date.year}';
+  }
+
+  String _dateKey(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
+  }
+
+  Future<void> _chooseBirthDate() async {
+    final now = DateTime.now();
+
+    final result = await showDatePicker(
+      context: context,
+      initialDate: selectedBirthDate ?? DateTime(2000, 1, 1),
+      firstDate: DateTime(1900),
+      lastDate: now,
+      helpText: 'Pilih Tanggal Lahir',
+      cancelText: 'Batal',
+      confirmText: 'Pilih',
+    );
+
+    if (result != null) {
+      setState(() => selectedBirthDate = result);
+    }
+  }
+
+  Future<void> _submit() async {
+    final username = usernameController.text.trim();
+
+    if (username.isEmpty) {
+      _showMessage('Username tidak boleh kosong.');
+      return;
+    }
+
+    if (selectedBirthDate == null) {
+      _showMessage('Silakan pilih tanggal lahir terlebih dahulu.');
+      return;
+    }
+
+    setState(() => isProcessing = true);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final birthDate = _dateKey(selectedBirthDate!);
+
+      if (isRegister) {
+        if (prefs.containsKey('accountUsername')) {
+          _showMessage('Akun sudah terdaftar. Silakan login.');
+          return;
+        }
+
+        await prefs.setString('accountUsername', username);
+        await prefs.setString('accountBirthDate', birthDate);
+        await prefs.setString('profileName', username);
+
+        await widget.onAuthenticated(username);
+      } else {
+        final savedUsername = prefs.getString('accountUsername');
+        final savedBirthDate = prefs.getString('accountBirthDate');
+
+        if (savedUsername == null || savedBirthDate == null) {
+          _showMessage('Akun belum terdaftar. Silakan daftar dahulu.');
+          return;
+        }
+
+        if (username.toLowerCase() != savedUsername.toLowerCase() ||
+            birthDate != savedBirthDate) {
+          _showMessage('Username atau tanggal lahir tidak sesuai.');
+          return;
+        }
+
+        await widget.onAuthenticated(savedUsername);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isProcessing = false);
+      }
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        width: double.infinity,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFF168BE0), Color(0xFF75C9FF)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                    child: const Icon(
+                      Icons.restaurant_menu,
+                      color: skyBlue,
+                      size: 55,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'PapanRasa',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const Text(
+                    'Rasa Lokal, Cerita Istimewa',
+                    style: TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                  const SizedBox(height: 28),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(25),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isRegister ? 'Buat Akun Baru' : 'Selamat Datang!',
+                          style: const TextStyle(
+                            color: darkBlue,
+                            fontSize: 23,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          isRegister
+                              ? 'Daftarkan akun untuk mulai menjelajahi kuliner Balikpapan.'
+                              : 'Login untuk melanjutkan ke PapanRasa.',
+                          style: const TextStyle(
+                            color: Colors.black54,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        const Text(
+                          'Username',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: usernameController,
+                          textCapitalization: TextCapitalization.none,
+                          decoration: InputDecoration(
+                            hintText: 'Masukkan username',
+                            prefixIcon: const Icon(Icons.person_outline),
+                            filled: true,
+                            fillColor: const Color(0xFFF4F8FC),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(13),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        const Text(
+                          'Password (Tanggal Lahir)',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 8),
+                        InkWell(
+                          onTap: _chooseBirthDate,
+                          borderRadius: BorderRadius.circular(13),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 17,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF4F8FC),
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.calendar_month,
+                                  color: skyBlue,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    selectedBirthDate == null
+                                        ? 'Pilih tanggal lahir'
+                                        : _formatDate(selectedBirthDate!),
+                                    style: TextStyle(
+                                      color: selectedBirthDate == null
+                                          ? Colors.black45
+                                          : darkBlue,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.arrow_drop_down,
+                                  color: Colors.black54,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: FilledButton(
+                            onPressed: isProcessing ? null : _submit,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: skyBlue,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                            ),
+                            child: isProcessing
+                                ? const SizedBox(
+                                    height: 22,
+                                    width: 22,
+                                    child: CircularProgressIndicator(
+                                      color: Colors.white,
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : Text(
+                                    isRegister ? 'Daftar Sekarang' : 'Login',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        if (!widget.firstRegistration)
+                          Center(
+                            child: TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  isRegister = !isRegister;
+                                  selectedBirthDate = null;
+                                  usernameController.clear();
+                                });
+                              },
+                              child: Text(
+                                isRegister
+                                    ? 'Sudah punya akun? Login'
+                                    : 'Belum punya akun? Daftar',
+                                style: const TextStyle(color: skyBlue),
+                              ),
+                            ),
+                          ),
+                        if (widget.firstRegistration)
+                          const Center(
+                            child: Text(
+                              'Buat akun terlebih dahulu untuk melanjutkan.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.black45,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  const Text(
+                    'PapanRasa • Kuliner Lokal Balikpapan',
+                    style: TextStyle(color: Colors.white70, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
